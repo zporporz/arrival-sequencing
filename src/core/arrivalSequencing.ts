@@ -1,5 +1,10 @@
 import { airportFromId } from './airports'
-import { classifyAmanDelay, nmToMinutesAtReferenceSpeed, type AmanDelayAction } from './amanConstants'
+import {
+  AMAN_WAKE_TURBULENCE_MINIMA_NM,
+  classifyAmanDelay,
+  nmToMinutesAtReferenceSpeed,
+  type AmanDelayAction,
+} from './amanConstants'
 import { cachedAircraftPerformanceCategory } from './aircraftPerformanceCategory'
 import type { AircraftPerformanceCategory } from './api'
 
@@ -231,16 +236,41 @@ export function finalApproachSpecialSeparationSeconds(
   return 0
 }
 
+type SeparationAircraft = Pick<AmanArrivalPrediction, 'aircraftType' | 'performanceCategory'>
+  & Partial<Pick<AmanArrivalPrediction, 'wakeTurbulence'>>
+
+function wakeCategory(value: string | null | undefined) {
+  const category = String(value || '').trim().toUpperCase()
+  return category === 'J' ? 'H' : category
+}
+
+/** Doc 4444 wake minimum at the reference speed; 0 when no wake minimum applies. */
+export function wakeTurbulenceMinimumSeconds(
+  leader: Partial<Pick<AmanArrivalPrediction, 'wakeTurbulence'>>,
+  follower: Partial<Pick<AmanArrivalPrediction, 'wakeTurbulence'>>,
+) {
+  const distanceNm = AMAN_WAKE_TURBULENCE_MINIMA_NM[`${wakeCategory(leader.wakeTurbulence)}>${wakeCategory(follower.wakeTurbulence)}`]
+  return distanceNm ? nmToMinutesAtReferenceSpeed(distanceNm) * 60 : 0
+}
+
+/**
+ * Project special pairs (A380, category A/B) keep overriding the runway spacing as
+ * before, but no pair may end below the wake turbulence minimum. Pass
+ * `applyWake: false` only for parallel runways far enough apart that Doc 4444
+ * 8.7.3.4.1 b) does not apply.
+ */
 export function resolveAmanPairwiseSeparationSeconds(
-  leader: Pick<AmanArrivalPrediction, 'aircraftType' | 'performanceCategory'>,
-  follower: Pick<AmanArrivalPrediction, 'aircraftType' | 'performanceCategory'>,
+  leader: SeparationAircraft,
+  follower: SeparationAircraft,
   landingSeparationSeconds: number,
+  options: { applyWake?: boolean } = {},
 ) {
   const landing = Number.isFinite(landingSeparationSeconds) && landingSeparationSeconds >= 0
     ? landingSeparationSeconds
     : 0
   const special = finalApproachSpecialSeparationSeconds(leader, follower)
-  return special > 0 ? special : landing
+  const planned = special > 0 ? special : landing
+  return options.applyWake === false ? planned : Math.max(planned, wakeTurbulenceMinimumSeconds(leader, follower))
 }
 
 function requiredSeparationSeconds(

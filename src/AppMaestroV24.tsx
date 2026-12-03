@@ -28,6 +28,7 @@ import {
   VTBS_STAR19_NOMINAL_MINUTES,
   VTBS_STAR01_NOMINAL_MINUTES,
   getAmanOperationalMatrixAdvice,
+  isAmanCloseParallelRunwayPair,
   nmToMinutesAtReferenceSpeed,
   splitAmanDelay,
 } from './core/amanConstants'
@@ -490,9 +491,10 @@ function pairwiseLandingSeparationSeconds(
   leader: AmanArrivalPrediction,
   follower: AmanArrivalPrediction,
   runwayBaseSeconds: number,
+  options: { applyWake?: boolean } = {},
 ) {
   const landingSeparation = followerLandingSeparationSeconds(follower, runwayBaseSeconds)
-  return resolveAmanPairwiseSeparationSeconds(leader, follower, landingSeparation)
+  return resolveAmanPairwiseSeparationSeconds(leader, follower, landingSeparation, options)
 }
 
 function crossRunwayLandingSeparationSeconds(
@@ -504,7 +506,9 @@ function crossRunwayLandingSeparationSeconds(
   const baseSeconds = airport === 'VTBD'
     ? Math.max(0, runwaySpacingSeconds[follower.runway] ?? 0)
     : VTBS_CROSS_RUNWAY_STAGGER_SECONDS
-  return pairwiseLandingSeparationSeconds(leader, follower, baseSeconds)
+  return pairwiseLandingSeparationSeconds(leader, follower, baseSeconds, {
+    applyWake: isAmanCloseParallelRunwayPair(airport, leader.runway, follower.runway),
+  })
 }
 
 function assignPredictionsToRunways(
