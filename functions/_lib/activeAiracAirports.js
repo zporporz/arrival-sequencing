@@ -1,5 +1,7 @@
-import legacy from '../_data/final-approaches.json' with { type: 'json' };
-import regional from '../_data/regional-arrivals.json' with { type: 'json' };
+// Cloudflare Pages bundles functions/ with a builder that rejects import
+// attributes (`with { type: 'json' }`); keep plain JSON imports here (see a3e2a96).
+import legacy from '../_data/final-approaches.json';
+import regional from '../_data/regional-arrivals.json';
 import { supabaseAdminRequest } from './supabaseAdmin.js';
 
 export const AIRAC_AIRPORT_CODES = ['VTBD', 'VTBS', 'VTCC', 'VTSP'];
