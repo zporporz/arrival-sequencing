@@ -105,6 +105,28 @@ export const AMAN_SPECIAL_SEPARATION_NM = {
   A380: 7,
 } as const
 
+// ICAO Doc 4444 8.7.3.4: distance-based wake turbulence minima on approach.
+// Keys are LEADER>FOLLOWER wake categories (J is treated as HEAVY; the Doc 4444
+// edition in use has no SUPER row). Thailand AIP AD 2.22 publishes no local values.
+export const AMAN_WAKE_TURBULENCE_MINIMA_NM: Readonly<Record<string, number>> = {
+  'H>M': 5,
+  'H>L': 6,
+  'M>L': 5,
+}
+
+// Doc 4444 8.7.3.4.1 b): wake minima also apply between parallel runways separated
+// by less than 760 m. Centreline distances from CAAT eAIP AD 2.12 thresholds:
+// VTBD 21R/21L ~395 m, VTBS 20L/20R ~400 m; VTBS 19 is ~2 200 m from 20L.
+export const AMAN_CLOSE_PARALLEL_RUNWAY_PAIRS = {
+  VTBD: [['21L', '21R'], ['03L', '03R']],
+  VTBS: [['20L', '20R'], ['02L', '02R']],
+} as const
+
+export const isAmanCloseParallelRunwayPair = (airport: string, runwayA: string, runwayB: string) => {
+  const pairs = (AMAN_CLOSE_PARALLEL_RUNWAY_PAIRS as Record<string, readonly (readonly string[])[]>)[airport] ?? []
+  return pairs.some(([a, b]) => (a === runwayA && b === runwayB) || (a === runwayB && b === runwayA))
+}
+
 export const nmToMinutesAtReferenceSpeed = (distanceNm: number) =>
   distanceNm / AMAN_REFERENCE_SPEED_KT * 60
 
