@@ -45,6 +45,13 @@ const AIRBORNE_DYNAMIC_FL300_FT = 30_000
 const AIRBORNE_CRUISE_CAPTURE_TOLERANCE_FT = 1_000
 const AIRBORNE_DYNAMIC_DEADBAND_MS = 30_000
 const STABLE_ETA_LOCK_WINDOW_MS = 15 * 60_000
+// Live ETA-FF within this distance of the STABLE reference keeps the reference so the
+// timeline does not jitter on small groundspeed noise.
+export const ETA_FF_DRIFT_DEADBAND_MS = 30_000
+
+function withinDriftDeadband(liveMs: number, referenceMs: number | null) {
+  return referenceMs != null && Math.abs(liveMs - referenceMs) < ETA_FF_DRIFT_DEADBAND_MS
+}
 const PUSHBACK_CONFIRM_GS_KT = 2
 const PUSHBACK_IMMEDIATE_GS_KT = 7
 const PUSHBACK_CONFIRM_SAMPLES = 2
@@ -366,20 +373,15 @@ export function estimateIawpArrival(
     existing.iawpCrossingMs = null
     existing.iawpFix = null
   }
-  if (existing.stableEtaMs != null && existing.iawpFix === normalizedRefFix) {
-    existing.phase = 'AIRBORNE'
-    existing.offBlockMs = null
-    existing.displayedMs = existing.stableEtaMs
-    persistStageState(key, existing)
-    return {
-      ...legacy,
-      predictedIawpAt: new Date(existing.stableEtaMs).toISOString(),
-      reason: `${legacy.reason || 'ETA LIVE'} · STABLE ETA LOCKED`,
-    }
-  }
+  // The STABLE lock is a reference only. ETA-FF keeps following the aircraft (DCT,
+  // speed control, holding) so the timeline moves even when no controller drags it;
+  // etaFfReferenceAt carries the locked value for the +/- drift label.
+  const stableReferenceMs = () => existing.stableEtaMs != null && existing.iawpFix === normalizedRefFix
+    ? existing.stableEtaMs
+    : null
   if (legacy.pastCrossing && legacyMs != null && existing.iawpCrossingMs == null) {
     existing.iawpCrossingMs = legacyMs
-    existing.stableEtaMs = legacyMs
+    if (stableReferenceMs() == null) existing.stableEtaMs = legacyMs
     existing.iawpFix = normalizedRefFix
     existing.stableTakeoffConfirmed = true
   }
@@ -388,12 +390,15 @@ export function estimateIawpArrival(
     existing.offBlockMs = null
     existing.displayedMs = existing.iawpCrossingMs
     persistStageState(key, existing)
+    const referenceMs = stableReferenceMs()
+    const predictedMs = withinDriftDeadband(existing.iawpCrossingMs, referenceMs) ? referenceMs! : existing.iawpCrossingMs
     return {
       ...legacy,
-      predictedIawpAt: new Date(existing.iawpCrossingMs).toISOString(),
+      predictedIawpAt: new Date(predictedMs).toISOString(),
+      etaFfReferenceAt: referenceMs == null ? null : new Date(referenceMs).toISOString(),
       pastCrossing: true,
       remainingNm: 0,
-      reason: `${legacy.reason || 'IAWP PASSED'} · IAWP CROSSING LATCHED`,
+      reason: `${legacy.reason || 'IAWP PASSED'} · IAWP CROSSING LATCHED${referenceMs != null ? ' · STABLE ETA LOCKED' : ''}`,
     }
   }
   const triggerFt = dynamicAirborneTriggerFt(flight)
@@ -442,7 +447,10 @@ export function estimateIawpArrival(
       : Math.min(existing.displayedMs, candidateMs)
   }
 
-  if (takeoffBaselineMs != null
+  // Capture the reference once. Without ATOT, only a live route estimate after the
+  // dynamic latch is trustworthy enough; an EOBT/first-track guess is not.
+  if (stableReferenceMs() == null
+    && (takeoffBaselineMs != null || existing.dynamicAirborneLatched)
     && existing.displayedMs != null
     && existing.displayedMs - nowMs <= STABLE_ETA_LOCK_WINDOW_MS) {
     existing.stableEtaMs = existing.displayedMs
@@ -453,7 +461,10 @@ export function estimateIawpArrival(
 
   if (existing.displayedMs == null) return legacy
 
-  const displayedIso = new Date(existing.stableEtaMs ?? existing.displayedMs).toISOString()
+  const referenceMs = stableReferenceMs()
+  const displayedIso = new Date(withinDriftDeadband(existing.displayedMs, referenceMs)
+    ? referenceMs!
+    : existing.displayedMs).toISOString()
   const heldLaterLive = legacyMs != null && legacyMs > existing.displayedMs
   const acceptedEarlier = legacyMs != null && legacyMs <= existing.displayedMs
   const baselineLabel = takeoffBaselineMs != null ? new Date(takeoffBaselineMs).toISOString() : 'NA'
@@ -461,11 +472,12 @@ export function estimateIawpArrival(
   const etaStageLabel = existing.dynamicAirborneLatched
     ? `AIRBORNE DYNAMIC LATCHED${descentStageObserved ? ' · DESCENT OBSERVED' : ''}${dynamicDeadbandHeld ? ' · DEADBAND HELD' : ' · LIVE BOTH-DIRECTIONS'} · ALT ${altitudeLabel} · TRIGGER ${Math.round(triggerFt)}FT`
     : `AIRBORNE MONOTONIC ${heldLaterLive ? 'HELD EARLIER DISPLAY' : acceptedEarlier ? 'ACCEPTED EARLIER/EQUAL LIVE' : 'TAKEOFF BASELINE'} · ALT ${altitudeLabel} · TRIGGER ${Math.round(triggerFt)}FT`
-  const stableLabel = existing.stableEtaMs != null ? ' · STABLE ETA LOCKED' : ''
+  const stableLabel = referenceMs != null ? ' · STABLE ETA LOCKED' : ''
 
   return {
     ...legacy,
     predictedIawpAt: displayedIso,
+    etaFfReferenceAt: referenceMs == null ? null : new Date(referenceMs).toISOString(),
     reason: `${legacy.reason || 'ETA LIVE'} · ${etaStageLabel} · ATOT BASE ${baselineLabel}${stableLabel}`,
   }
 }

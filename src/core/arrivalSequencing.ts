@@ -19,6 +19,8 @@ export type AmanArrivalPrediction = {
   runway: string
   refFix: string
   predictedIawpAt: string
+  /** ETA-FF locked on entering STABLE; predictedIawpAt keeps following the aircraft. */
+  etaFfReferenceAt?: string | null
   nominalStarSeconds: number
   processingDistanceNm?: number | null
   regional?: RegionalArrivalState
@@ -187,6 +189,29 @@ export function calculateArrivalMetrics(
   }
 }
 
+function optionalMillis(iso: string | null | undefined) {
+  if (!iso) return null
+  const value = new Date(iso).getTime()
+  return Number.isFinite(value) ? value : null
+}
+
+/** Live ETA-FF minus the STABLE reference: negative = earlier (e.g. DCT), positive = later. */
+export function etaFfDriftSeconds(arrival: Pick<AmanArrivalPrediction, 'predictedIawpAt' | 'etaFfReferenceAt'>) {
+  const referenceMs = optionalMillis(arrival.etaFfReferenceAt)
+  const liveMs = optionalMillis(arrival.predictedIawpAt)
+  return referenceMs == null || liveMs == null ? 0 : Math.round((liveMs - referenceMs) / 1000)
+}
+
+/**
+ * Sequence order key. A flight that has entered STABLE keeps its place from the
+ * locked reference, so drifting earlier never jumps it ahead of its leader and
+ * drifting later still cascades the followers behind it.
+ */
+function sequenceOrderLandingMs(arrival: AmanArrivalPrediction) {
+  const etaFfMs = optionalMillis(arrival.etaFfReferenceAt) ?? toMillis(arrival.predictedIawpAt)
+  return etaFfMs + Math.max(0, arrival.nominalStarSeconds) * 1000
+}
+
 function normalizedAircraftType(value: string | null | undefined) {
   return String(value || '').trim().toUpperCase()
 }
@@ -313,11 +338,8 @@ export function autoSequenceUnstableArrivals(
   const rows: AmanSequenceRow[] = []
 
   for (const runwayArrivals of byRunway.values()) {
-    const ordered = [...runwayArrivals].sort((a, b) => {
-      const aNatural = toMillis(a.predictedIawpAt) + Math.max(0, a.nominalStarSeconds) * 1000
-      const bNatural = toMillis(b.predictedIawpAt) + Math.max(0, b.nominalStarSeconds) * 1000
-      return aNatural - bNatural || a.callsign.localeCompare(b.callsign)
-    })
+    const ordered = [...runwayArrivals].sort((a, b) =>
+      sequenceOrderLandingMs(a) - sequenceOrderLandingMs(b) || a.callsign.localeCompare(b.callsign))
 
     let previous: AmanSequenceRow | null = null
 

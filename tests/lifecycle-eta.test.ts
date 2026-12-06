@@ -376,7 +376,7 @@ describe('dynamic ETA', () => {
     expect(slowed.reason).toContain('LIVE BOTH-DIRECTIONS')
   })
 
-  it('does not move ETA after an AUTO flight enters STABLE', () => {
+  it('keeps the STABLE ETA as reference while live ETA follows the aircraft', () => {
     const first = estimateIawpArrival(flight({
       sessionId: 'stable-auto',
       groundSpeed: 600,
@@ -393,8 +393,51 @@ describe('dynamic ETA', () => {
     }), geometry, 'NORTA', 0, new Date(laterSampleTime).toISOString())
 
     expect(new Date(first.predictedIawpAt!).getTime() - now).toBeLessThanOrEqual(15 * 60_000)
-    expect(slowed.predictedIawpAt).toBe(first.predictedIawpAt)
+    expect(first.etaFfReferenceAt).toBe(first.predictedIawpAt)
+    // The lock is kept as the reference; the aircraft slowing moves the live ETA later.
+    expect(slowed.etaFfReferenceAt).toBe(first.predictedIawpAt)
+    expect(new Date(slowed.predictedIawpAt!).getTime()).toBeGreaterThan(new Date(first.predictedIawpAt!).getTime() + 30_000)
     expect(slowed.reason).toContain('STABLE ETA LOCKED')
+  })
+
+  it('moves a STABLE ETA earlier when the aircraft speeds up or gets a direct', () => {
+    const first = estimateIawpArrival(flight({
+      sessionId: 'stable-faster',
+      groundSpeed: 300,
+      actualDepartureTimeSeconds: 35_400,
+      filedEetSeconds: 1_200,
+    }), geometry, 'NORTA', 0, new Date(now).toISOString())
+    const laterSampleTime = now + 60_000
+    const faster = estimateIawpArrival(flight({
+      sessionId: 'stable-faster',
+      groundSpeed: 600,
+      actualDepartureTimeSeconds: 35_400,
+      filedEetSeconds: 1_200,
+      trackTimestamp: new Date(laterSampleTime).toISOString(),
+    }), geometry, 'NORTA', 0, new Date(laterSampleTime).toISOString())
+
+    expect(first.etaFfReferenceAt).toBe(first.predictedIawpAt)
+    expect(faster.etaFfReferenceAt).toBe(first.predictedIawpAt)
+    expect(new Date(faster.predictedIawpAt!).getTime()).toBeLessThan(new Date(first.predictedIawpAt!).getTime() - 30_000)
+  })
+
+  it('keeps the STABLE reference inside the 30 s drift deadband', () => {
+    const first = estimateIawpArrival(flight({
+      sessionId: 'stable-deadband',
+      groundSpeed: 400,
+      actualDepartureTimeSeconds: 35_400,
+      filedEetSeconds: 1_200,
+    }), geometry, 'NORTA', 0, new Date(now).toISOString())
+    const nudged = estimateIawpArrival(flight({
+      sessionId: 'stable-deadband',
+      groundSpeed: 405,
+      actualDepartureTimeSeconds: 35_400,
+      filedEetSeconds: 1_200,
+      trackTimestamp: new Date(now + 5_000).toISOString(),
+    }), geometry, 'NORTA', 0, new Date(now + 5_000).toISOString())
+
+    expect(nudged.predictedIawpAt).toBe(first.predictedIawpAt)
+    expect(nudged.etaFfReferenceAt).toBe(first.predictedIawpAt)
   })
 
   it('keeps an airborne flight provisional and unlocked while Actual Departure is pending', () => {

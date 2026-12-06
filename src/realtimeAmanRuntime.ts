@@ -1,6 +1,6 @@
 import { selectedAmanAirports } from './core/airports'
 import type { RegionalArrivalState } from './core/arrivalSequencing'
-type CanonicalArrival = { id: string; predictedIawpAt: string; regional?: RegionalArrivalState }
+type CanonicalArrival = { id: string; predictedIawpAt: string; etaFfReferenceAt?: string | null; regional?: RegionalArrivalState }
 type LocalAutoSnapshotDetail = { predictions?: CanonicalArrival[] }
 type RealtimeCommitDetail = { airport?: string; flightState?: unknown; sequenceOrder?: unknown }
 type RealtimeCommitFailedDetail = { airport?: string; callsign?: string }
@@ -540,7 +540,9 @@ export function installRealtimeAmanRuntime() {
     for (const room of rooms.values()) {
       room.latestLocal = predictions
         .filter((item) => String(item.id || '').startsWith(`${room.airport}:`))
-        .map((item) => ({ id: String(item.id), predictedIawpAt: String(item.predictedIawpAt), ...(item.regional ? { regional: item.regional } : {}) }))
+        .map((item) => ({ id: String(item.id), predictedIawpAt: String(item.predictedIawpAt),
+          ...(item.etaFfReferenceAt ? { etaFfReferenceAt: String(item.etaFfReferenceAt) } : {}),
+          ...(item.regional ? { regional: item.regional } : {}) }))
       sendAutoSnapshot(room)
     }
   }
