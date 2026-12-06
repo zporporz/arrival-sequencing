@@ -355,3 +355,29 @@
   .aman-gap-label { font-size: 7px; }
   .aman-reinsert-button { font-size: 8px; padding: 0 5px; }
 }
+
+/* Live ETA-FF drift against the STABLE lock: the aircraft moved (DCT, speed,
+   holding) without a controller drag. Earlier = green, later = amber. */
+.aman-eta-drift-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 13px;
+  padding: 1px 4px;
+  border: 1px solid;
+  border-radius: 3px;
+  font: 900 9px/1.05 Consolas, monospace;
+  letter-spacing: .025em;
+  white-space: nowrap;
+}
+
+.aman-eta-drift-label.is-earlier {
+  border-color: #3f8f63;
+  color: #7ff0ab;
+  background: rgba(10, 46, 27, .9);
+}
+
+.aman-eta-drift-label.is-later {
+  border-color: #9b6a2c;
+  color: #f2b45b;
+  background: rgba(58, 35, 11, .88);
+}

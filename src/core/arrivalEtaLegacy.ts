@@ -46,6 +46,8 @@ export type ArrivalEtaSource =
 export type ArrivalEtaEstimate = {
   source: ArrivalEtaSource
   predictedIawpAt: string | null
+  /** ETA-FF captured on entering STABLE; predictedIawpAt keeps following the aircraft. */
+  etaFfReferenceAt?: string | null
   confidence: 'HIGH' | 'MEDIUM' | 'LOW' | 'NONE'
   remainingNm: number | null
   offRouteNm: number | null

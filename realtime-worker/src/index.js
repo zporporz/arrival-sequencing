@@ -38,7 +38,12 @@ export function incomingCommitIsNewer(incoming, current) {
 export function canonicalAutoArrival(item, previous, airport) {
   const id = cleanText(item?.id, 180), predictedIawpAt = cleanIso(item?.predictedIawpAt);
   if (!id.startsWith(airport + ':') || !predictedIawpAt) return null;
-  if (!['VTCC', 'VTSP'].includes(airport)) return { id, predictedIawpAt };
+  if (!['VTCC', 'VTSP'].includes(airport)) {
+    // VTBD/VTBS: the leader's STABLE reference rides along so every client shows the
+    // same live +/- drift; predictedIawpAt itself stays live.
+    const etaFfReferenceAt = cleanIso(item?.etaFfReferenceAt);
+    return etaFfReferenceAt ? { id, predictedIawpAt, etaFfReferenceAt } : { id, predictedIawpAt };
+  }
   const r = item.regional;
   const seconds = Number(r?.nominalStarSeconds);
   const modelKey = cleanText(r?.modelKey, 300), callsign = cleanText(r?.callsign, 20).toUpperCase();

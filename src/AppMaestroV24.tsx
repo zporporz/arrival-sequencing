@@ -47,6 +47,7 @@ import {
   autoSequenceUnstableArrivals,
   averageDelayMinutes,
   calculateArrivalMetrics,
+  etaFfDriftSeconds,
   clearArrivalControllerDelayBaseline,
   resolveAmanPairwiseSeparationSeconds,
   type AmanArrivalPrediction,
@@ -348,6 +349,17 @@ function formatHms(value: string | null) {
 function formatDelay(minutes: number) {
   const rounded = Math.round(minutes * 10) / 10
   return `${rounded > 0 ? '+' : ''}${rounded.toFixed(rounded % 1 === 0 ? 0 : 1)}`
+}
+
+function validIsoOrNull(value: unknown) {
+  return typeof value === 'string' && Number.isFinite(new Date(value).getTime()) ? value : null
+}
+
+/** "ETA -3" / "ETA +1.5": live ETA-FF against the STABLE reference, null inside the deadband. */
+export function formatEtaFfDrift(driftSeconds: number) {
+  if (Math.abs(driftSeconds) < 30) return null
+  const minutes = Math.round(driftSeconds / 6) / 10
+  return `ETA ${minutes > 0 ? '+' : '−'}${Math.abs(minutes).toFixed(minutes % 1 === 0 ? 0 : 1)}`
 }
 
 function formatSplit(minutes: number) {
@@ -727,7 +739,7 @@ export default function App() {
   const [historyMinutes, setHistoryMinutes] = useState(AMAN_POST_CURRENT_LINE_RETENTION_DEFAULT_MINUTES)
   const [inbound, setInbound] = useState<InboundPreview[]>([])
   const [livePredictions, setLivePredictions] = useState<AmanArrivalPrediction[]>([])
-  const [canonicalEtaById, setCanonicalEtaById] = useState<Record<string, Pick<AmanArrivalPrediction, 'predictedIawpAt' | 'regional'>>>({})
+  const [canonicalEtaById, setCanonicalEtaById] = useState<Record<string, Pick<AmanArrivalPrediction, 'predictedIawpAt' | 'etaFfReferenceAt' | 'regional'>>>({})
   const [loading, setLoading] = useState(true)
   const [trafficErrorsByAirport, setTrafficErrorsByAirport] = useState<Partial<Record<AirportCode, string>>>({})
   const [operationalConfig, setOperationalConfig] = useState<OperationalConfigPayload | null>(null)
@@ -776,7 +788,7 @@ export default function App() {
     const onCanonicalSnapshot = (event: Event) => {
       const detail = (event as CustomEvent<{
         airport?: string
-        arrivals?: Array<{ id?: string; predictedIawpAt?: string; regional?: AmanArrivalPrediction['regional'] }>
+        arrivals?: Array<{ id?: string; predictedIawpAt?: string; etaFfReferenceAt?: string | null; regional?: AmanArrivalPrediction['regional'] }>
       }>).detail
       const airport = String(detail?.airport || '').trim().toUpperCase()
       const arrivals = detail?.arrivals
@@ -786,7 +798,7 @@ export default function App() {
         for (const item of arrivals) {
           const id = String(item.id || '')
           const eta = String(item.predictedIawpAt || '')
-          if (id.startsWith(`${airport}:`) && Number.isFinite(new Date(eta).getTime())) next[id] = { predictedIawpAt: eta, regional: item.regional }
+          if (id.startsWith(`${airport}:`) && Number.isFinite(new Date(eta).getTime())) next[id] = { predictedIawpAt: eta, etaFfReferenceAt: validIsoOrNull(item.etaFfReferenceAt), regional: item.regional }
         }
         return next
       })
@@ -805,7 +817,7 @@ export default function App() {
       detail: {
         predictions: livePredictions
           .filter((prediction) => livePhaseById.get(prediction.id) === 'AIRBORNE')
-          .map(({ id, predictedIawpAt, regional }) => ({ id, predictedIawpAt, regional })),
+          .map(({ id, predictedIawpAt, etaFfReferenceAt, regional }) => ({ id, predictedIawpAt, etaFfReferenceAt, regional })),
       },
     }))
     publish()
@@ -834,7 +846,7 @@ export default function App() {
     }
     const canonical = canonicalEtaById[prediction.id]
     if (!canonical || (prediction.regional && canonical.regional?.modelKey !== prediction.regional.modelKey)) return prediction
-    return { ...prediction, predictedIawpAt: canonical.predictedIawpAt,
+    return { ...prediction, predictedIawpAt: canonical.predictedIawpAt, etaFfReferenceAt: canonical.etaFfReferenceAt ?? null,
       ...(canonical.regional ? { regional: canonical.regional, nominalStarSeconds: canonical.regional.nominalStarSeconds } : {}) }
   }), [canonicalEtaById, livePredictions, regionalNav, runwayModes, approachByAirport, operationalConfig, operationalTimings, vtbsFlow, vtbdFlow])
 
@@ -1391,6 +1403,7 @@ export default function App() {
               runway: '',
               refFix: match.entryFix,
               predictedIawpAt: eta.predictedIawpAt,
+              etaFfReferenceAt: eta.etaFfReferenceAt ?? null,
               nominalStarSeconds: nominalSeconds,
               processingDistanceNm: distanceToBkk,
             } : null
@@ -1774,6 +1787,8 @@ export default function App() {
                 .find((candidate) => candidate.id === row.id)
               const sharedFlight = sharedOperationalFlightByKey.get(flightKey(airport, row.callsign))
               const isMissedApproach = sharedFlight?.missed_approach_active === true
+              const etaDriftSeconds = etaFfDriftSeconds(row)
+              const etaDriftLabel = formatEtaFfDrift(etaDriftSeconds)
 
               return <div
                 key={row.id}
@@ -1827,6 +1842,10 @@ export default function App() {
                     : <small className="aman-delay-split">E{formatSplit(split.edlyMinutes)} A{formatSplit(split.adlyMinutes)}</small>}
                   {matrix.band !== 'NORMAL' && matrix.band !== 'GAIN' && <small className={`aman-matrix-label matrix-${matrixClass}`}>{matrix.shortLabel}</small>}
                   {gapSeconds > 0 && <small className="aman-gap-label">GAP {Math.round(gapSeconds / 60)}M</small>}
+                  {etaDriftLabel && <small
+                    className={`aman-eta-drift-label ${etaDriftSeconds < 0 ? 'is-earlier' : 'is-later'}`}
+                    title={`Live ETA-FF ${formatHms(row.predictedIawpAt)}Z vs STABLE lock ${formatHms(row.etaFfReferenceAt ?? null)}Z · aircraft moved without a controller drag`}
+                  >{etaDriftLabel}</small>}
                 </b>
                 <em className={`runway-assignment${manualRunways[row.id] ? ' is-manual' : ''}${matrix.band === 'CONSIDER_HOLD' ? ' is-runway-suggested' : ''}`}>
                   {selectableRunways.length > 1 ? <select
