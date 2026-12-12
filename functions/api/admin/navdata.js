@@ -1,6 +1,7 @@
 import { supabaseAdminRequest } from '../../_lib/supabaseAdmin.js';
 import { diffNavdataProcedures } from '../../_lib/navdataDiff.js';
 import { cycleAiracAirports, validateAiracAirports } from '../../_lib/activeAiracAirports.js';
+import { validateLittleNavmapSource } from '../../../shared/littleNavmapSource.js';
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -71,10 +72,17 @@ async function importCycle(env, auth, payload) {
   const meta = payload.meta || {};
   const airports = validateAiracAirports(payload.airportPackages);
   if (!/^\d{4}$/.test(String(meta.cycle)) || !/^[a-f0-9]{64}$/i.test(meta.sourceSha256 || '')) throw new Error('Valid AIRAC cycle and source SHA-256 required.');
+  validateLittleNavmapSource(meta.dataSource);
   const sha = meta.sourceSha256.toLowerCase();
   const { data: existing } = await supabaseAdminRequest(env, `navdata_cycles?source_sha256=eq.${sha}&select=id,cycle,source_sha256&limit=1`);
   const previous = existing?.[0];
   if (previous && previous.cycle !== meta.cycle) throw new Error('AIRAC cycle/source mismatch.');
+  if (!previous) {
+    const { data: sameCycle } = await supabaseAdminRequest(env, `navdata_cycles?cycle=eq.${encodeURIComponent(meta.cycle)}&select=id,source_sha256,status&limit=1`);
+    if (sameCycle?.length) {
+      throw new Error(`AIRAC ${meta.cycle} already exists with a different SQLite SHA-256 (${sameCycle[0].status}). This may be a compatibility copy. Staff must review the existing cycle before importing another source file.`);
+    }
+  }
   const procedures = Array.isArray(payload.procedures) ? payload.procedures : [];
   const transitions = Array.isArray(payload.transitions) ? payload.transitions : [];
   const legs = Array.isArray(payload.legs) ? payload.legs : [];

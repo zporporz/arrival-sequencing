@@ -67,7 +67,7 @@ describe('one database AIRAC package for all operational airports', () => {
   })
   it('completes an existing cycle from the same SQLite without replacing STAR data or timing settings', async () => {
     const { env, writes } = backend(false)
-    const result = await admin(env, { action: 'import', meta: { cycle: '2610', sourceSha256: sha },
+    const result = await admin(env, { action: 'import', meta: { cycle: '2610', sourceSha256: sha, dataSource: 'NAVIGRAPH' },
       airportPackages: airports, procedures: [{}], transitions: [], legs: [] })
     expect(result.status).toBe(200)
     expect(writes).toHaveLength(1)
@@ -81,7 +81,7 @@ describe('one database AIRAC package for all operational airports', () => {
   })
   it('rejects incomplete new imports before making any writes', async () => {
     const { env, writes } = backend(false)
-    const result = await admin(env, { action: 'import', meta: { cycle: '2610', sourceSha256: sha },
+    const result = await admin(env, { action: 'import', meta: { cycle: '2610', sourceSha256: sha, dataSource: 'NAVIGRAPH' },
       airportPackages: { VTCC: airports.VTCC }, procedures: [{}], transitions: [], legs: [] })
     expect(result.status).toBe(400)
     expect(writes).toEqual([])
@@ -89,15 +89,47 @@ describe('one database AIRAC package for all operational airports', () => {
   it('stages a new cycle before storing its package and makes repeated completion idempotent', async () => {
     const db = backend(false)
     const underlying = db.env.AMAN_DATA.request
-    db.env.AMAN_DATA.request = async (path: string, options: any = {}) => path.includes('source_sha256=eq.')
+    db.env.AMAN_DATA.request = async (path: string, options: any = {}) => path.includes('source_sha256=eq.') || path.includes('navdata_cycles?cycle=eq.')
       ? { data: [] } : underlying(path, options)
-    const payload = { action: 'import', meta: { cycle: '2610', sourceSha256: sha },
+    const payload = { action: 'import', meta: { cycle: '2610', sourceSha256: sha, dataSource: 'NAVIGRAPH' },
       airportPackages: airports, procedures: [{}], transitions: [], legs: [] }
     expect((await admin(db.env, payload)).status).toBe(200)
     expect(db.writes.map(w => w.path)).toEqual(['rpc/import_navdata_cycle', 'navdata_events'])
     const complete = backend()
     expect((await admin(complete.env, payload)).status).toBe(200)
     expect(complete.writes).toEqual([])
+  })
+  it.each(['NG', 'NAVIGRAPH', 'JEPPESEN'])('passes original %s metadata to the staging RPC', async dataSource => {
+    const db = backend(false)
+    const underlying = db.env.AMAN_DATA.request
+    db.env.AMAN_DATA.request = async (path: string, options: any = {}) => path.startsWith('navdata_cycles?')
+      ? { data: [] } : underlying(path, options)
+    const meta = { cycle: '2612', sourceSha256: sha, dataSource }
+    const result = await admin(db.env, { action: 'import', meta, airportPackages: airports, procedures: [{}] })
+    expect(result.status).toBe(200)
+    expect(db.writes[0].body.p_meta).toEqual(meta)
+  })
+  it('rejects unsupported source metadata before writing', async () => {
+    const db = backend(false)
+    const result = await admin(db.env, { action: 'import', meta: { cycle: '2612', sourceSha256: sha, dataSource: 'OTHER' },
+      airportPackages: airports, procedures: [{}] })
+    expect(result.status).toBe(400)
+    expect(await result.text()).toContain('Unexpected navdata source OTHER')
+    expect(db.writes).toEqual([])
+  })
+  it.each(['STAGED', 'ACTIVE', 'ARCHIVED'])('stops an original 2612 import if a different compatibility copy is %s', async status => {
+    const db = backend(false)
+    const underlying = db.env.AMAN_DATA.request
+    db.env.AMAN_DATA.request = async (path: string, options: any = {}) => {
+      if (path.includes('source_sha256=eq.')) return { data: [] }
+      if (path.includes('navdata_cycles?cycle=eq.2612')) return { data: [{ id: 'compat-copy', source_sha256: 'b'.repeat(64), status }] }
+      return underlying(path, options)
+    }
+    const result = await admin(db.env, { action: 'import', meta: { cycle: '2612', sourceSha256: sha, dataSource: 'JEPPESEN' },
+      airportPackages: airports, procedures: [{}] })
+    expect(result.status).toBe(400)
+    expect(await result.text()).toContain(`different SQLite SHA-256 (${status})`)
+    expect(db.writes).toEqual([])
   })
   it('checks active cycle every read, even with cached geometry', async () => {
     let current = { ...cycle }

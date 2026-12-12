@@ -1,4 +1,5 @@
 import { extractAiracAirports, type AiracAirport } from './core/airacAirportImport'
+import { validateLittleNavmapSource } from '../shared/littleNavmapSource.js'
 
 const SQLJS_VERSION = '1.13.0'
 const SQLJS_BASE = `https://cdn.jsdelivr.net/npm/sql.js@${SQLJS_VERSION}/dist/`
@@ -151,7 +152,7 @@ function legFromRow(row: Row, approachId: number, transitionId: number | null, o
   }
 }
 
-async function extractThailand(file: File, setStatus: (message: string) => void): Promise<Package> {
+export async function extractThailand(file: File, setStatus: (message: string) => void): Promise<Package> {
   if (!/\.sqlite$/i.test(file.name)) throw new Error('Select little_navmap_navigraph.sqlite')
   setStatus(`Reading ${(file.size / 1024 / 1024).toFixed(1)} MB SQLite…`)
   const bytes = new Uint8Array(await file.arrayBuffer())
@@ -165,8 +166,7 @@ async function extractThailand(file: File, setStatus: (message: string) => void)
     const metadata = rows(db, 'SELECT * FROM metadata LIMIT 1')[0] || {}
     const cycle = text(metadata.airac_cycle)
     if (!cycle) throw new Error('AIRAC cycle missing from metadata')
-    const source = text(metadata.data_source)?.toUpperCase()
-    if (source !== 'NG' && source !== 'NAVIGRAPH') throw new Error(`Unexpected navdata source ${source || 'UNKNOWN'}`)
+    validateLittleNavmapSource(metadata.data_source)
 
     setStatus(`AIRAC ${cycle}: extracting STAR, Approach and runway geometry…`)
     const airportPackages = extractAiracAirports(sql => rows(db, sql))

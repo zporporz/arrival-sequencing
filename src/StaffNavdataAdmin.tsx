@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthUser } from './AuthGate'
+import { validateLittleNavmapSource } from '../shared/littleNavmapSource.js'
 
 const SQLJS_VERSION = '1.13.0'
 const SQLJS_BASE = `https://cdn.jsdelivr.net/npm/sql.js@${SQLJS_VERSION}/dist/`
-const SUPPORTED_NAVDATA_SOURCES = new Set(['NG', 'NAVIGRAPH'])
 
 type SqlJsDatabase = {
   exec: (sql: string) => Array<{ columns: string[]; values: unknown[][] }>
@@ -260,7 +260,7 @@ function legFromRow(
   }
 }
 
-async function extractLittleNavmap(file: File, onProgress: (message: string) => void): Promise<ExtractedPackage> {
+export async function extractLittleNavmap(file: File, onProgress: (message: string) => void): Promise<ExtractedPackage> {
   if (!/\.sqlite$/i.test(file.name)) throw new Error('Select little_navmap_navigraph.sqlite. Extract the ZIP first.')
   onProgress(`Reading ${(file.size / 1024 / 1024).toFixed(1)} MB SQLite…`)
   const buffer = await file.arrayBuffer()
@@ -279,10 +279,7 @@ async function extractLittleNavmap(file: File, onProgress: (message: string) => 
     const cycle = text(metadata.airac_cycle)
     if (!cycle) throw new Error('AIRAC cycle is missing from Little Navmap metadata')
 
-    const dataSource = text(metadata.data_source)?.toUpperCase() || ''
-    if (!SUPPORTED_NAVDATA_SOURCES.has(dataSource)) {
-      throw new Error(`Unexpected navdata source ${dataSource || 'UNKNOWN'}; expected Navigraph navdata`)
-    }
+    validateLittleNavmapSource(metadata.data_source)
 
     onProgress(`AIRAC ${cycle}: extracting VTBD / VTBS STAR procedures…`)
     const approachRows = rows(db, `
